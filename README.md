@@ -122,3 +122,4 @@ dotnet run --project src\HighPerformanceGrid.DataGenerator -- --clean
 - [`docs/performance-testing.md`](docs/performance-testing.md) — harness + generator methodology
 - [`docs/performance-results.md`](docs/performance-results.md) — measured results at 100K and 1M rows
 - [`docs/implementation-progress.md`](docs/implementation-progress.md) — phase-by-phase delivery log
+- [`docs/porting-playbook.md`](docs/porting-playbook.md) — applying these patterns (read model, indexes, keyset, verification) to other data grids
