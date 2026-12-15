@@ -85,6 +85,9 @@ internal static class GeneratorSql
     {
         using var command = connection.CreateCommand();
         command.CommandText = sql;
+        // Reset/clean on million-row datasets legitimately runs for minutes;
+        // the ADO.NET default of 30 s is too short for these bulk deletes.
+        command.CommandTimeout = 600;
         command.Parameters.Add("@prefix", System.Data.SqlDbType.NVarChar, 50).Value = prefix;
         return await command.ExecuteNonQueryAsync();
     }
@@ -112,6 +115,19 @@ internal static class GeneratorSql
             DBCC CHECKIDENT ('dbo.TransactionRecord', RESEED, @max);
             """;
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// Count of generator-created entities currently in the database. Used
+    /// to make verification delta-aware: an append run (--rows without
+    /// --reset on a non-empty generated set) must end at
+    /// previouslyGenerated + thisRun's RowCount, not thisRun's RowCount.
+    public static async Task<long> CountGeneratedAsync(SqlConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM dbo.MainEntity WHERE Name LIKE @prefix + '%';";
+        command.Parameters.Add("@prefix", System.Data.SqlDbType.NVarChar, 50)
+            .Value = RegistrationDataGenerator.EntityNamePrefix;
+        return Convert.ToInt64(await command.ExecuteScalarAsync());
     }
 
     /// Set-based verification: generated counts must equal the requested

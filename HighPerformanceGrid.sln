@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighPerformanceGrid.UnitTes
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighPerformanceGrid.IntegrationTests", "tests\HighPerformanceGrid.IntegrationTests\HighPerformanceGrid.IntegrationTests.csproj", "{CE34E80A-137B-48DA-93AB-9918FD7C75D9}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HighPerformanceGrid.Benchmarks", "src\HighPerformanceGrid.Benchmarks\HighPerformanceGrid.Benchmarks.csproj", "{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -101,6 +103,18 @@ Global
 		{CE34E80A-137B-48DA-93AB-9918FD7C75D9}.Release|x64.Build.0 = Release|Any CPU
 		{CE34E80A-137B-48DA-93AB-9918FD7C75D9}.Release|x86.ActiveCfg = Release|Any CPU
 		{CE34E80A-137B-48DA-93AB-9918FD7C75D9}.Release|x86.Build.0 = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|x64.Build.0 = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Debug|x86.Build.0 = Debug|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|x64.ActiveCfg = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|x64.Build.0 = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|x86.ActiveCfg = Release|Any CPU
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -112,5 +126,6 @@ Global
 		{3A4B8AAE-11B8-4CF8-814D-AF6AF80476D6} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E299EE67-4DF3-4004-917B-D9C40F734175} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{CE34E80A-137B-48DA-93AB-9918FD7C75D9} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{A1591B0A-6FFA-4A06-84E4-41A0E50FFF31} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

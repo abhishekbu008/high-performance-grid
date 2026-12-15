@@ -15,7 +15,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 6 | Frontend | ✅ Complete (see below) |
 | 7 | Data generator | ✅ Complete (see below) |
 | 8 | Tests | ✅ Complete (see below) |
-| 9 | Performance benchmarking | ⬜ Not started |
+| 9 | Performance benchmarking | ✅ Complete (see below) |
 | 10 | Documentation and final verification | ⬜ Not started |
 
 ---
@@ -312,3 +312,31 @@ The first end-to-end smoke through the Vite proxy returned **986 rows for `pageS
 
 ### What remains
 - **Phase 9** — performance benchmarking (the generator now supplies 100K–10M datasets), then **Phase 10** — documentation and final verification.
+
+---
+
+## Phase 9 — Performance benchmarking (complete)
+
+### Created — `src/HighPerformanceGrid.Benchmarks` (new console project, in the solution)
+Custom stopwatch harness instead of BenchmarkDotNet: every scenario is DB-backed and must run through the **production read path** (`RegistrationGridRepository.QueryAsync` → `GridSqlBuilder`), which attribute-driven benchmarkers awkwardly wrap. Reuses DataGenerator's `ConnectionResolver` (project reference).
+- `BenchmarkRunner.cs` — warmup (discarded) + N timed samples; mean/median/min/max/p95; `Divisor` normalizes the multi-query keyset walk to per-page latency.
+- `ScenarioSet.cs` — 9 scenarios: offset page 1 / middle / last (all with COUNT), keyset seek (no COUNT, probe-row only), 200-page keyset walk (per page), selective search prefix (auto-skipped when no generated rows exist), status equality filter (~25%), 1-month date-range filter (~4%), `mainEntityName ASC` sort. Page size 50 (API cap).
+- `Program.cs` — CLI (`--connection`, `--iterations`, `--warmup`, `--keyset-pages`, `--scenario`, `--markdown`; exit codes 0/1/2), dataset discovery (total + generated counts), seed-cursor derivation from page 1, console table + optional Markdown report. Invariant `N0` formatting throughout (the dev machine's culture initially produced lakh grouping — `1,01,000`).
+
+### DataGenerator fixes found at 1M scale
+- **Delta-aware verification** (`GeneratorSql.CountGeneratedAsync` + runner): an append run (`--rows` without `--reset` on a non-empty generated set) previously failed verification because it compared the absolute generated count against this run's `RowCount`. Now it captures the pre-run count and verifies `previouslyGenerated + RowCount`; the report notes the delta. (Discovered when appending 900K rows onto the 100K dataset: data was correct — 1,000,000 generated, 0 mismatches — but the runner exited 1.)
+- **`CommandTimeout = 600` on reset/clean deletes**: the ADO.NET 30 s default expired deleting ~6.5M rows back to baseline (clean now takes ~4 minutes and completes with exit 0).
+
+### Results (full tables + findings in `docs/performance-results.md`)
+Datasets: 101,000 and 1,001,000 grid rows (generator-loaded, self-verified, 0 aggregate mismatches). 2 warmup + 10 iterations, page size 50, keyset walk 200 pages.
+- **Keyset is flat, OFFSET degrades with depth**: keyset ~0.85 ms at both scales; offset deep page 96.6 ms (100K) → 999.5 ms (1M) — **~112× → ~1,176× slower**, widening with dataset size.
+- **COUNT dominates shallow offset pages** at scale (page 1 at 1M: 84.5 ms vs keyset 0.80 ms) — validates the optional-`IncludeTotal` design and probe-row `HasNextPage`.
+- Keyset walk stable across 200 pages (0.83–0.87 ms/page spread at 1M); date-range filter 6 ms; status filter 24 ms; name sort 91 ms; 5-column prefix search 131 ms (most expensive read — full-text index is the documented next step if needed).
+
+### Verification
+- `dotnet build` — 0 warnings / 0 errors (7 projects).
+- `dotnet test` — **121/121 passed** after the generator changes (delta-aware verification exercised via the reset path in `DataGeneratorIntegrationTests`).
+- Baseline restored after benchmarking: grid = registrations = 1,000, 0 leftover `GenEntity-` rows.
+
+### What remains
+- **Phase 10** — documentation (`README.md`, `architecture.md`, `database-design.md`, `indexing-strategy.md`, `pagination-strategy.md`, `read-model-maintenance.md`, `performance-testing.md`) and final verification.
