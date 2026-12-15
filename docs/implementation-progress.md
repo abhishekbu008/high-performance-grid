@@ -13,7 +13,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 4 | Transactional read-model maintenance | ✅ Complete (see below) |
 | 5 | API and query engine | ✅ Complete (see below) |
 | 6 | Frontend | ✅ Complete (see below) |
-| 7 | Data generator | ⬜ Not started |
+| 7 | Data generator | ✅ Complete (see below) |
 | 8 | Tests | ⬜ Not started |
 | 9 | Performance benchmarking | ⬜ Not started |
 | 10 | Documentation and final verification | ⬜ Not started |
@@ -249,3 +249,38 @@ The first end-to-end smoke through the Vite proxy returned **986 rows for `pageS
 
 ### What remains
 - **Phase 7** — DataGenerator (100K/1M/5M/10M via SqlBulkCopy), then Phases 8–10 per the status table.
+
+---
+
+## Phase 7 — DataGenerator (complete)
+
+### Created — `src/HighPerformanceGrid.DataGenerator` (standalone CLI, SqlClient only, no project refs)
+- `Program.cs` — entry point; forces invariant culture so progress/summary output is locale-stable.
+- `GeneratorOptions.cs` — CLI parsing: `--profile 100k|1m|5m|10m` (default `100k`), `--rows N` (overrides profile), `--batch-size N` (default 50,000), `--reset`, `--clean`, `--connection`; usage errors exit 2.
+- `ConnectionResolver.cs` — mirrors `GridApiFixture`'s strict-parse chain: `--connection` → `HPG_SQL_CONNECTION` / `ConnectionStrings__HighPerformanceGrid` env vars → `.env` walked up from the output directory. Malformed candidates (e.g. the stray `=` still inherited by this VS Code session) are skipped instead of poisoning the load.
+- `RegistrationDataGenerator.cs` — deterministic generation (no RNG): every value derives from the row number `n` via modular arithmetic mirroring `seed/01`, scaled to arbitrary volumes. **One generated `MainEntity` per registration (1:1)** so `ChildCount`/`TransactionTotal` are consistent by construction; 0–4 children and 0–3 transactions per row; explicit global identity ids computed via closed-form offset sums (stateless — safe under re-iteration). Sync `IEnumerable` batching on purpose: SqlBulkCopy is the bottleneck and async iterators add overhead at 10M-row scale.
+- `BulkTables.cs` / `BulkLoader.cs` — DataTable schemas mirroring destination column names 1:1 (no ColumnMappings); `SqlBulkCopyOptions.KeepIdentity` + `WriteToServerAsync`; DataTables are reused and `Clear()`ed between batches so memory stays flat regardless of total volume.
+- `GeneratorSql.cs` — reference-catalog and identity-base loading; FK-safe `--reset`/`--clean` deletes scoped to `MainEntity.Name LIKE 'GenEntity-%'` (seed rows untouched; prefix parameterized); **identity reseed after load** (KeepIdentity does not advance identity seeds — without `DBCC CHECKIDENT ... RESEED` later application writes would collide with the explicit ids); set-based verification (generated counts, global grid/registration 1:1, aggregate mismatches).
+- `GeneratorRunner.cs` / `Usage.cs` — orchestration, single-line progress (rows, rows/s, elapsed), exit codes 0 success / 1 runtime error / 2 usage error.
+
+### Design decisions
+- Generated `RegistrationGrid` rows are written from the same in-memory data (consistent by construction) rather than re-running `seed/02` — the rebuild script remains the tool for post-migration rebuilds; the generator's verification proves consistency either way.
+- `--clean` (delete generated rows and exit) exists so the 1000-row test baseline can be restored after large-volume experiments without touching seed data.
+- Generated rows reuse the seeded reference catalog (categories/organizations/providers loaded from the DB); the generator refuses to run when reference data is missing ("run apply-all.ps1 first").
+- `RegistrationDate` spread over two years via `(n * 8) % 17520` hours; status cycles 4 values; provider null on every 3rd row — same distribution shape as the seed script.
+
+### Verification
+- `dotnet build` — 0 warnings / 0 errors (all 6 projects).
+- **100K profile**: 650,000 rows (100,000 entities + 100,000 registrations + 200,000 children + 150,000 transactions + 100,000 grid rows) loaded in ~35 s; generator verification: generated 100,000 = grid 100,000, totals 101,000 = 101,000, **0 aggregate mismatches**.
+- Independent `sqlcmd` check: grid 1:1 registrations = 101,000; children 200,600 / transactions 150,450 (seed 600/450 + generated 200,000/150,000); `IDENT_CURRENT = MAX(RegistrationId) = 101,000` — reseed correct, next application insert gets 101,001.
+- `--reset` demo: `--rows 500 --reset` deleted the previous generated set exactly (100,000/100,000/200,000/150,000/100,000) and regenerated 500 (totals 1,500, 0 mismatches).
+- `--clean`: baseline restored (grid = registrations = 1,000, 0 leftover `GenEntity-` rows).
+- `dotnet test` — **93/93 passed** after cleanup (74 unit + 19 integration) against the restored baseline.
+
+### Bugs caught during verification
+- `COUNT(*)` returns `Int32` when it fits — `SqlDataReader.GetInt64` threw `InvalidCastException` in the verification query (fixed with `Convert.ToInt64(reader.GetValue(...))`).
+- `SqlBulkCopy(SqlConnection, SqlBulkCopyOptions)` overload does not exist in Microsoft.Data.SqlClient — the connection-based constructor requires `(connection, options, transaction)`; fixed.
+- Locale: progress output used the machine culture (`en-IN` → `1,00,000` grouping); fixed by forcing invariant culture in `Program.cs`.
+
+### What remains
+- **Phase 8** — expanded xUnit suite (generator determinism tests are natural candidates), then Phases 9–10 per the status table.
