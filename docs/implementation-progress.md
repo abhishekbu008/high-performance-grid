@@ -16,7 +16,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 7 | Data generator | ✅ Complete (see below) |
 | 8 | Tests | ✅ Complete (see below) |
 | 9 | Performance benchmarking | ✅ Complete (see below) |
-| 10 | Documentation and final verification | ⬜ Not started |
+| 10 | Documentation and final verification | ✅ Complete (see below) |
 
 ---
 
@@ -340,3 +340,29 @@ Datasets: 101,000 and 1,001,000 grid rows (generator-loaded, self-verified, 0 ag
 
 ### What remains
 - **Phase 10** — documentation (`README.md`, `architecture.md`, `database-design.md`, `indexing-strategy.md`, `pagination-strategy.md`, `read-model-maintenance.md`, `performance-testing.md`) and final verification.
+
+---
+
+## Phase 10 — Documentation and final verification (complete)
+
+### Created — documentation set
+- `README.md` (repo root) — project pitch, design pillars, stack, repository layout, quickstart (docker compose → apply-all → API → frontend → tests), full API reference (endpoints, query-parameter grammar with examples), data-tooling commands, doc links.
+- `docs/architecture.md` — layering diagram + dependency rule (Core has zero external dependencies), read/write request paths, key-decisions table (read model, allowlist, probe row, optional COUNT, keyset default-ordering-only, RCSI, stored procedures, deterministic generator, serialized integration tests), frontend notes.
+- `docs/database-design.md` — source tables, `RegistrationGrid` read-model contract (1:1, precomputed aggregates), consistency contract (grid-row assertion rolls back source), seed data patterns, connection config (incl. the `DbType.DateTime2` pitfall).
+- `docs/indexing-strategy.md` — principles + full index inventory (read model and source tables) with per-index purpose, measured behavior at 1M rows.
+- `docs/pagination-strategy.md` — OFFSET vs keyset SQL, probe-row rule, COUNT semantics, DateTime precision + unbounded-keyset bug fixes, when-to-use-which table, measured comparison.
+- `docs/read-model-maintenance.md` — procedure template (XACT_ABORT, rowcount assertions, rollback+rethrow), per-procedure grid-column maintenance and THROW-code tables (50001–50272, verified against the procedure files incl. transactions 50251–50272), delta-based aggregate maintenance, API error mapping, verification scripts.
+- `docs/performance-testing.md` — generator + benchmark harness usage, scale reference (100K ≈ 25–35 s; 1M clean ≈ 4 min; `CommandTimeout = 600`), workflow, interpretation guidance.
+
+### Final verification
+- `dotnet build HighPerformanceGrid.sln` — 0 warnings / 0 errors (7 projects).
+- `dotnet test` — 121/121 (101 unit + 20 integration) against the live container.
+- Database baseline: grid = registrations = 1,000; 0 leftover `GenEntity-` rows.
+- Working tree clean after commit; `docs/performance-results.md` carries the measured 100K/1M numbers.
+
+### Project status
+All 10 phases complete. The POC demonstrates: a denormalized read model serving
+single-table grid queries, injection-proof allowlisted querying, keyset
+pagination with flat latency at scale (~0.85 ms at 1M rows vs ~1 s deep offset),
+transactionally enforced read-model consistency, a deterministic 100K–10M data
+generator, a reproducible benchmark harness, and a 121-test suite.
