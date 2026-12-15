@@ -5,8 +5,12 @@ Every index lives in `database/indexes/01_create_indexes.sql` (idempotent
 
 1. **Equality columns before range/sort columns** in composites.
 2. **Covering `INCLUDE` columns** so hot grid reads answer from the index alone.
-3. **Prefix search only** (`LIKE 'term%'` can seek; `'%term'` cannot — a
-   full-text index would be the next step if substring search became a need).
+3. **Prefix search only** (`LIKE 'term%'` can seek; `'%term'` cannot). The
+   global search ORs one LIKE per searchable column — **every OR branch needs
+   a usable index** or the optimizer degrades to scans (the CategoryName fix
+   below). Full-text is the substring-search upgrade path, but the FT engine
+   does not exist on Linux SQL Server — optional scripts + porting guide:
+   [`full-text-search.md`](full-text-search.md).
 4. Index the **read model**, not the source tables, for grid queries — the grid
    is what the API actually scans.
 
@@ -23,6 +27,7 @@ Every index lives in `database/indexes/01_create_indexes.sql` (idempotent
 | `IX_RegistrationGrid_MainEntityName` | `MainEntityName` | Prefix search on entity name |
 | `IX_RegistrationGrid_OrganizationName` | `OrganizationName` | Prefix search on organization name |
 | `IX_RegistrationGrid_ProviderName` | `ProviderName` | Prefix search on provider name |
+| `IX_RegistrationGrid_CategoryName` | `CategoryName` | Prefix search on category name — **completes the searchable set so the global-search OR is fully seekable** (index union instead of 13 scans; ~2 s → 2–18 ms for selective terms at 1M rows) |
 
 The keyset index is the load-bearing one: measured 0.85 ms/page flat at 1M rows
 versus ~1 s for deep OFFSET pages ([`performance-results.md`](performance-results.md)).
@@ -51,7 +56,10 @@ versus ~1 s for deep OFFSET pages ([`performance-results.md`](performance-result
 - Status equality (~25% of rows): **24.4 ms** — large result set dominates.
 - `mainEntityName ASC` sort: **90.9 ms** — sort column is indexed but the full
   ordering still touches many rows.
-- 5-column prefix search: **131.6 ms** — OR across searchable columns limits
-  index usage; the most expensive read path.
+- 5-column prefix search: **131.6 ms** → **35.9 ms** after adding
+  `IX_RegistrationGrid_CategoryName`. An unindexed OR branch forced scans
+  (13 scans / 28,460 logical reads for a 1-match term, ~1.9–2.1 s via the API);
+  with every branch indexed SQL Server uses an index union and selective terms
+  answer in 2–18 ms ([`full-text-search.md`](full-text-search.md)).
 - Deep OFFSET page: **999.5 ms** — SQL Server scans and discards
   `OFFSET × PageSize` rows; this is the cost keyset pagination eliminates.

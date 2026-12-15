@@ -116,6 +116,7 @@ dotnet run --project src\HighPerformanceGrid.DataGenerator -- --clean
 - [`docs/architecture.md`](docs/architecture.md) — layers, request flow, key design decisions
 - [`docs/database-design.md`](docs/database-design.md) — tables, read-model contract, join-explosion demo
 - [`docs/indexing-strategy.md`](docs/indexing-strategy.md) — every index and why it exists
+- [`docs/full-text-search.md`](docs/full-text-search.md) — full-text findings (no FT engine on Linux SQL Server), the shipped OR-seekability search fix, and the porting guide for FT-capable servers
 - [`docs/pagination-strategy.md`](docs/pagination-strategy.md) — OFFSET vs keyset, cursor semantics, measured behavior
 - [`docs/read-model-maintenance.md`](docs/read-model-maintenance.md) — stored procedures, transactional invariants, error codes
 - [`docs/performance-testing.md`](docs/performance-testing.md) — harness + generator methodology

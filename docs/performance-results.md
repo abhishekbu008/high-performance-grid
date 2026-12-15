@@ -45,8 +45,32 @@ no NOLOCK hints).
 2. **COUNT(*) dominates shallow offset pages at scale.** `offset-page1` at 1M costs 84.5 ms even for the first page — the count query scans the filtered set. Keyset pages skip the count entirely (0.80 ms). This is why the API makes `IncludeTotal` optional and why keyset pages report `HasNextPage` via a probe row instead.
 3. **The keyset walk is stable.** 200 consecutive pages per iteration stay at 0.85 ms/page at 1M with a tight spread (0.83–0.87 ms) — no degradation as the cursor moves through the dataset.
 4. **Filters behave as indexed.** A selective date-range filter (≈1 month of a 2-year spread) costs 6 ms at 1M; a 25%-selectivity status equality costs 24 ms (large result set → more rows to count and fetch).
-5. **Global search is the most expensive read.** The 5-column prefix search costs 131 ms at 1M for ~10K matches — the OR across searchable columns limits index usage. Acceptable for a grid search box; a full-text index would be the next step if search latency became product-critical.
+5. **Global search was the most expensive read — then fixed.** The 5-column prefix search cost 131 ms at 1M for ~10K matches because one OR branch (`CategoryName`) was unindexed; after adding its index the same scenario measures **35.9 ms** and selective terms answer in 2–18 ms (see "Global search fix" below). Full-text remains the upgrade path where the FT engine exists.
 6. **Non-default sorts are viable.** Sorting by `mainEntityName ASC` (a non-leading keyset column) costs 91 ms at 1M — fine for page 1, but deep pages in a non-keyset ordering would still pay OFFSET costs.
+
+## Global search fix (post-Phase 9 investigation, 2026-12-15)
+
+A reported ~1.8 s global search at 1M rows was root-caused with `SET STATISTICS IO`:
+the search ORs one `LIKE 'term%'` per searchable column, and `CategoryName` had no
+index — so a selective term (1 match) was answered with **13 index scans / 28,460
+logical reads (~1.9–2.1 s)**. Adding `IX_RegistrationGrid_CategoryName` makes every
+OR branch seekable; SQL Server switches to an index union:
+
+| Query (1,001,000 rows) | Before | After |
+|---|---:|---:|
+| Selective term `GenEntity-0000123` (1 match), live API | 1,897–2,089 ms | **2–18 ms** |
+| Same + `includeTotal` (COUNT) | ~2,000 ms | 7 ms |
+| `search-prefix` benchmark scenario (`GenEntity-000` + COUNT, 10 iterations) | 131.57 ms mean | **35.90 ms mean** (median 33.88 / min 33.13 / max 42.20) |
+| Paging, scoped search (regression checks) | 3–4 ms | 3–4 ms |
+
+The full suite was re-run after the fix; every other scenario is unchanged within
+noise (keyset-page 0.87 ms, keyset-walk 0.82 ms, offset-deep 986 ms).
+
+Known characteristic: a term matching a large share of the table (e.g. `Active`,
+~25% of rows) still costs ~2.9 s — the union materializes the whole match set
+before the top-N sort. Scope the search via `searchColumns`, or move to full-text
+where the engine exists — [`full-text-search.md`](full-text-search.md) (verified:
+no FT engine on Linux SQL Server; optional scripts + porting guide included).
 
 ## Reproducing
 

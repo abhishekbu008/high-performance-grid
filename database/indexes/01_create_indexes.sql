@@ -135,3 +135,14 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_RegistrationGrid_ProviderName' AND object_id = OBJECT_ID(N'dbo.RegistrationGrid'))
     CREATE INDEX IX_RegistrationGrid_ProviderName ON dbo.RegistrationGrid (ProviderName);
 GO
+
+-- Purpose: PREFIX SEARCH on category name - completes the searchable-column
+-- set so the global-search OR (MainEntityName | CategoryName | OrganizationName
+-- | ProviderName | Status) is FULLY SEEKABLE. An OR predicate falls back to
+-- scans when any branch lacks a usable index: before this index, SQL Server
+-- answered a selective search with 13 index scans / 28,460 logical reads
+-- (~1.9-2.1 s at 1M rows); with it, an index union answers in 2-18 ms
+-- (see docs/performance-results.md, "Global search fix").
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_RegistrationGrid_CategoryName' AND object_id = OBJECT_ID(N'dbo.RegistrationGrid'))
+    CREATE INDEX IX_RegistrationGrid_CategoryName ON dbo.RegistrationGrid (CategoryName);
+GO
