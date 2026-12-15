@@ -9,7 +9,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 |---|---|---|
 | 1 | Solution creation and architecture | ✅ Complete (see below) |
 | 2 | Database schema and indexes | ✅ Complete (see below) |
-| 3 | Core domain and Infrastructure | ⬜ Not started |
+| 3 | Core domain and Infrastructure | ✅ Complete (see below) |
 | 4 | Transactional read-model maintenance | ⬜ Not started |
 | 5 | API and query engine | ⬜ Not started |
 | 6 | Frontend | ⬜ Not started |
@@ -96,3 +96,53 @@ DataGenerator: standalone executable (no project references)
 ### What remains
 - `database/procedures/` stays empty until **Phase 4** (transactional read-model maintenance procedures).
 - Phases 3–10 per the status table.
+
+---
+
+## Phase 3 — Core domain and Infrastructure (complete)
+
+### Created — Core (zero external dependencies, BCL only)
+- `Domain/Entities.cs` — 8 entity POCOs mirroring the normalized tables (Category, Organization, Provider, OrganizationProvider, MainEntity, MainEntityRegistration, ChildRecord, TransactionRecord). Persistence-ignorant.
+- `Queries/GridQuerySpec.cs` — `GridQuerySpec` (Search, SearchColumns, Filters, Sorts, Page, PageSize, IncludeTotal, keyset `After`), `GridFilter`, `GridSort`, `GridKeysetCursor`, `GridFilterOperator` (Equals, NotEquals, GreaterThan(OrEqual), LessThan(OrEqual), IsNull, IsNotNull), `GridSortDirection`.
+- `Catalog/GridColumnCatalog.cs` — **strict allowlist**: 13 columns, each mapping a public key → fixed internal SQL fragment (`g.<Column>`), declared type, and searchable/sortable/filterable flags; `DefaultSearchColumns`; type-driven filter-value parsing (`TryParseValue`). Unknown keys — including injection strings — never resolve.
+- `Queries/GridQuerySpecValidator.cs` — collects ALL errors: PageSize 1..50 (hard cap `MaxPageSize = 50`), Page ≥ 1, search term ≤ 200 chars, ≤ 10 search columns (known + searchable), ≤ 20 filters (known + filterable + value parseable per column type; IsNull/IsNotNull must not carry values), ≤ 5 sorts (known + sortable), keyset cursor only with the default ordering. `GridQueryValidationException` carries the error list (API maps to HTTP 400 in Phase 5).
+- `Results/PagedResult.cs` — pagination envelope with optional `TotalCount`; `HasNextPage` falls back to "full page implies maybe more" when no COUNT was requested.
+- `Results/GridRowDto.cs` — 13-column grid row record (one row per RegistrationId — the 1:1 read-model contract).
+- `Abstractions/ISqlConnectionFactory.cs` — uses `System.Data.Common.DbConnection` so Core stays free of provider types.
+- `Abstractions/IRegistrationGridQueryService.cs` — `QueryAsync(spec)` + `GetByRegistrationIdAsync(id)`.
+
+### Created — Infrastructure
+- `Data/SqlConnectionFactory.cs` — creates `SqlConnection` from a host-supplied connection string (environment / user-secrets; never committed).
+- `Queries/GridSqlBuilder.cs` (internal; `InternalsVisibleTo` UnitTests) — fully parameterized SQL:
+  - Identifiers come ONLY from `GridColumnCatalog.SqlExpression`; unknown column keys throw `InvalidOperationException` (defense-in-depth — the validator runs first).
+  - Every user-supplied value is bound as a Dapper parameter, never concatenated into SQL.
+  - Global search = **prefix match** (`LIKE @p ESCAPE '\'`) across searchable columns (index-friendly); LIKE wildcards (`% _ [ ] \`) escaped via `EscapeLikePattern`.
+  - Column filters: fixed operator fragments (`=`, `<>`, `>`, `>=`, `<`, `<=`, `IS NULL`, `IS NOT NULL`) + typed parameters.
+  - Sorts: fixed ASC/DESC on catalog expressions + deterministic `RegistrationId DESC` tie-breaker so OFFSET pages never repeat or skip rows.
+  - Pagination: `OFFSET @pageSkip ROWS FETCH NEXT @pageSize ROWS ONLY`, or keyset seek predicate `(RegistrationDate, RegistrationId) < cursor` with no OFFSET.
+  - Count query (IncludeTotal) shares the WHERE clause (search + filters, excluding the keyset cursor); never carries ORDER BY/OFFSET.
+- `Queries/RegistrationGridRepository.cs` — implements `IRegistrationGridQueryService`: validate → build → Dapper `CommandDefinition` (with CancellationToken); one connection per request; RCSI snapshots, **no NOLOCK**.
+- `DependencyInjection.cs` — `AddHighPerformanceGridInfrastructure`: reads `ConnectionStrings:HighPerformanceGrid` (fails fast at startup when missing), registers `ISqlConnectionFactory` (singleton) + `IRegistrationGridQueryService` (scoped).
+- Packages pinned to the .NET 10 line: `Microsoft.Extensions.DependencyInjection.Abstractions` + `Microsoft.Extensions.Configuration.Abstractions` **10.0.16** (NuGet initially resolved 11.0.1; re-pinned to align with the net10.0 TFM and the API's shared framework).
+
+### Created — API wiring
+- `Program.cs` rewritten: weather forecast template removed; `.env` bridge maps `HPG_SQL_CONNECTION` → `ConnectionStrings:HighPerformanceGrid` via in-memory configuration (credentials stay out of committed appsettings); OpenAPI + Infrastructure DI registered. Controllers land in Phase 5.
+
+### Tests (60 passing)
+- **UnitTests (58)** — catalog allowlist (injection keys like `status; DROP TABLE RegistrationGrid--`, `g.Status`, `1; --` never resolve), type-driven value parsing, validator limits (page size 0/51/1000 rejected; 1/50 accepted), keyset-vs-sort conflict, SQL builder (attack strings never appear in SQL text, LIKE escaping incl. backslash, sort mapping + tie-breaker, OFFSET parameterization, keyset seek predicate, page/count WHERE parity, by-id parameterization), `PagedResult.HasNextPage`.
+- **IntegrationTests (2)** — DI fails fast without a connection string; both services resolve with configuration present (no DB access; DB-backed tests start in Phase 4/8).
+- Template `UnitTest1.cs` placeholder files removed from both test projects.
+
+### Issues found and fixed during verification
+- CS1739: named arguments (`searchable:`) don't match record positional parameter names (`Searchable`) → catalog initializers switched to positional arguments.
+- CS8601 in `TryGet` (dictionary miss assigns null) → guarded-null pattern with `null!` + documented caller contract.
+- One unit-test expectation was wrong (missing `\` escape before `_` in the expected LIKE pattern) — the builder was correct; test fixed.
+
+### Verification
+- `dotnet build HighPerformanceGrid.sln` — **0 warnings, 0 errors** (all 6 projects). NuGet audit clean (no NU1903 warnings).
+- `dotnet test HighPerformanceGrid.sln` — **60/60 passed** (58 unit + 2 integration).
+- API startup smoke test with `HPG_SQL_CONNECTION` from `.env`: host started (Development), DI graph resolved, empty stderr; process stopped after the check.
+
+### What remains
+- **Phase 4** — transactional read-model maintenance: stored procedures in `database/procedures/` (registration insert/update, org reassignment, provider assignment, MainEntity update, ChildRecord/TransactionRecord insert/update/delete updating the grid in the same transaction) + `apply-all.ps1` step.
+- Phases 5–10 per the status table.
