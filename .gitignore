@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # Cline workflow tooling (local editor config, not part of the POC)
 .clinerules/
+
+# Database setup logs (verification artifacts)
+database/*.log

@@ -8,7 +8,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Solution creation and architecture | ✅ Complete (see below) |
-| 2 | Database schema and indexes | ⬜ Not started |
+| 2 | Database schema and indexes | ✅ Complete (see below) |
 | 3 | Core domain and Infrastructure | ⬜ Not started |
 | 4 | Transactional read-model maintenance | ⬜ Not started |
 | 5 | API and query engine | ⬜ Not started |
@@ -60,4 +60,39 @@ DataGenerator: standalone executable (no project references)
 - Git: repository initialized; initial Phase 1 commit created; `.env` confirmed git-ignored (`git check-ignore` passes) — no credentials committed.
 
 ### What remains
-- Phases 2–10 per the table above. Next: **Phase 2 — database schema, indexes, procedures, seed data** under `database/`.
+- Phases 3–10 per the table above. Next: **Phase 3 — Core domain and Infrastructure**.
+
+---
+
+## Phase 2 — Database schema and indexes (complete)
+
+### Created
+- `database/schema/01_create_database.sql` — creates the database and enables **RCSI** (`READ_COMMITTED_SNAPSHOT`). Verified in DB: `is_read_committed_snapshot_on = 1`. No NOLOCK is used anywhere in the project.
+- `database/schema/02_create_tables.sql` — 8 normalized source tables (Category, Organization, Provider, OrganizationProvider, MainEntity, MainEntityRegistration, ChildRecord, TransactionRecord) + `RegistrationGrid` read model. Idempotent (`OBJECT_ID` guards). Design decisions:
+  - BIGINT identity keys (headroom for 10M+ rows and high fan-out volumes).
+  - Uniqueness only on primary keys — no extra uniqueness rules (per spec).
+  - `RegistrationId` is the unique grid identity; `RegistrationGrid` holds exactly one row per registration.
+  - `RegistrationGrid` deliberately has **no FKs**: it is a derived read model maintained transactionally by the same code paths that write source tables (Phase 4). Consistency is enforced by maintenance logic + tests, not by FK overhead on the hot write path.
+- `database/indexes/01_create_indexes.sql` — 21 indexes, each with a stated purpose; composite, covering (INCLUDE), and prefix-search patterns. Verified in DB:
+  - `RegistrationGrid`: PK + 7 IX (MainEntityId; OrganizationId+RegistrationDate covering; Status+RegistrationDate covering; RegistrationDate covering; 3 name-prefix-search IX).
+  - `MainEntityRegistration`: PK + 5 IX (MainEntityId, OrganizationId, ProviderId, RegistrationDate, Status+RegistrationDate).
+  - `OrganizationProvider`: PK + 2 covering IX (both M:N directions).
+  - `ChildRecord` / `TransactionRecord`: PK + 1 covering aggregate IX each (`MainEntityId INCLUDE Amount`).
+- `database/seed/01_seed_reference_and_demo_data.sql` — fully deterministic seed (modular arithmetic, no RAND, synthetic names only, no personal data): 12 categories, 40 organizations, 80 providers, 160 org-provider links, 300 main entities, 1000 registrations (1/3 without provider; 4 statuses; dates spread ~2 years; entities registered under multiple organizations), 600 child records (0–4/entity), 450 transactions (0–3/entity). Idempotent per-section guards.
+- `database/seed/02_rebuild_registration_grid.sql` — set-based read-model rebuild using **pre-grouped independent aggregates** joined 1:1 (never fan-out joins), inside a transaction, followed by 4 consistency assertions.
+- `database/schema/03_join_explosion_demo.sql` — naive-vs-optimized demonstration in 6 sections (baseline, naive double join, per-registration multiplication proof, why DISTINCT fails, CROSS APPLY aggregates, grid + EXISTS filter).
+- `database/apply-all.ps1` — ordered runner (create DB → tables → indexes → seed → rebuild → demo). Credentials only via `-Password` parameter or `HPG_SQL_PASSWORD` env var; never hardcoded.
+
+### Measured results (seed run, recorded in `database/apply-all.log` — gitignored)
+- **Grid 1:1 invariant**: RegistrationRows = 1000 = GridRows. All 4 consistency assertions passed (row counts equal; no orphans; ChildCount matches source; TransactionTotal matches source).
+- **Join explosion (naive)**: joining ChildRecord × TransactionRecord in one query produced **1500 rows** for 1000 registrations, and inflated the transaction sum to **1,401,700** vs the true **446,150** (~3.14×). Entities with zero children or zero transactions silently vanish from INNER JOINs.
+- **DISTINCT is not a fix**: sum after `SELECT DISTINCT` is still **1,401,700** — DISTINCT collapses duplicate output rows but the aggregate math over the multiplied join stays wrong (and costs a spool/sort).
+- **Optimized paths**: CROSS APPLY independent aggregates return correct 1:1 rows; the `RegistrationGrid` query with an `EXISTS` related-entity filter returns correct results with no fan-out.
+
+### Bugs found and fixed during verification
+- `RowCount` is a reserved T-SQL keyword → aliased as `[RowCount]` in the seed summary.
+- Demo section 4 was missing `FROM Deduped` → added. Full `apply-all.ps1` run now exits 0 end-to-end.
+
+### What remains
+- `database/procedures/` stays empty until **Phase 4** (transactional read-model maintenance procedures).
+- Phases 3–10 per the status table.
