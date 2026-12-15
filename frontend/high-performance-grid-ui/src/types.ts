@@ -78,6 +78,8 @@ export interface KeysetCursor {
 export interface QueryState {
   mode: PaginationMode;
   search: string;
+  /** Columns the search applies to; empty = global search (server defaults). */
+  searchColumns: string[];
   filters: FilterState[];
   sort: SortState | null;
   page: number;

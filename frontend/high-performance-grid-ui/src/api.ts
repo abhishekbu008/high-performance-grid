@@ -39,6 +39,8 @@ export function fetchMetadata(signal?: AbortSignal): Promise<GridMetadata> {
 
 export interface GridQueryParams {
   search?: string;
+  /** Search scope: only these columns are searched. Omitted/empty = server defaults (global). */
+  searchColumns?: string[];
   sort?: string[];
   filter?: string[];
   page?: number;
@@ -52,6 +54,8 @@ export function fetchGridPage(params: GridQueryParams, signal?: AbortSignal): Pr
   const query = new URLSearchParams();
 
   if (params.search) query.set('search', params.search);
+  // Repeated searchColumns params (the API accepts repeated or CSV tokens).
+  params.searchColumns?.forEach((column) => query.append('searchColumns', column));
   params.sort?.forEach((token) => query.append('sort', token));
   params.filter?.forEach((token) => query.append('filter', token));
   if (params.includeTotal) query.set('includeTotal', 'true');

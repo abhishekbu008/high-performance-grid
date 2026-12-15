@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FilterState, GridMetadata, PaginationMode } from '../types';
 
 interface QueryControlsProps {
   metadata: GridMetadata | null;
   mode: PaginationMode;
   searchInput: string;
+  searchColumns: string[];
   filters: FilterState[];
   pageSize: number;
   includeTotal: boolean;
   loading: boolean;
   onSearchInput: (value: string) => void;
+  onSearchColumnsChange: (columns: string[]) => void;
   onModeChange: (mode: PaginationMode) => void;
   onPageSizeChange: (pageSize: number) => void;
   onIncludeTotalChange: (includeTotal: boolean) => void;
@@ -25,9 +27,38 @@ function prettyKey(key: string): string {
 }
 
 export default function QueryControls(props: QueryControlsProps) {
-  const { metadata, mode, searchInput, filters, pageSize, includeTotal, loading } = props;
+  const { metadata, mode, searchInput, searchColumns, filters, pageSize, includeTotal, loading } = props;
 
   const [draft, setDraft] = useState<FilterState>({ column: '', operator: 'Equals', value: '' });
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const columnSelectRef = useRef<HTMLDivElement>(null);
+
+  // Close the search-column dropdown on outside click / Escape.
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (columnSelectRef.current !== null && !columnSelectRef.current.contains(event.target as Node)) {
+        setColumnsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setColumnsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [columnsOpen]);
+
+  const toggleSearchColumn = (key: string) => {
+    props.onSearchColumnsChange(
+      searchColumns.includes(key)
+        ? searchColumns.filter((column) => column !== key)
+        : [...searchColumns, key],
+    );
+  };
 
   // Pick the first filterable column once metadata arrives.
   useEffect(() => {
@@ -42,6 +73,9 @@ export default function QueryControls(props: QueryControlsProps) {
   }
 
   const filterableColumns = metadata.columns.filter((column) => column.filterable);
+  // Only columns the catalog marks searchable may scope the search; the API
+  // rejects anything else (validator: known + searchable, <= maxSearchColumns).
+  const searchableColumns = metadata.columns.filter((column) => column.searchable);
   const valueRequired = !NO_VALUE_OPERATORS.has(draft.operator);
   const canAddFilter =
     draft.column !== '' &&
@@ -60,10 +94,72 @@ export default function QueryControls(props: QueryControlsProps) {
         <input
           type="search"
           className="search-input"
-          placeholder={`Search ${metadata.defaultSearchColumns.join(', ')}…`}
+          placeholder={searchColumns.length > 0
+            ? `Search ${searchColumns.map(prettyKey).join(', ')}…`
+            : `Search ${metadata.defaultSearchColumns.join(', ')}…`}
           value={searchInput}
           onChange={(event) => props.onSearchInput(event.target.value)}
         />
+
+        <div className="column-select" ref={columnSelectRef}>
+          <button
+            type="button"
+            className="column-select-button"
+            aria-haspopup="listbox"
+            aria-expanded={columnsOpen}
+            title="Choose which columns the search applies to. Nothing selected = global search."
+            onClick={() => setColumnsOpen((open) => !open)}
+          >
+            <span>
+              Search in:{' '}
+              <strong>
+                {searchColumns.length === 0
+                  ? 'all (global)'
+                  : searchColumns.length <= 2
+                    ? searchColumns.map(prettyKey).join(', ')
+                    : `${searchColumns.length} columns`}
+              </strong>
+            </span>
+            <span className="caret" aria-hidden="true">▾</span>
+          </button>
+
+          {columnsOpen && (
+            <div className="column-select-panel" role="listbox" aria-multiselectable="true" aria-label="Search columns">
+              <div className="column-select-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.onSearchColumnsChange([]);
+                    setColumnsOpen(false);
+                  }}
+                >
+                  Clear — global search
+                </button>
+              </div>
+              {searchableColumns.map((column) => {
+                const checked = searchColumns.includes(column.key);
+                const atLimit = !checked && searchColumns.length >= metadata.limits.maxSearchColumns;
+                return (
+                  <label key={column.key} className={`column-select-option${atLimit ? ' disabled' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={atLimit}
+                      onChange={() => toggleSearchColumn(column.key)}
+                    />
+                    {prettyKey(column.key)}
+                    {column.defaultSearch && <span className="column-select-tag">default</span>}
+                  </label>
+                );
+              })}
+              <p className="column-select-hint">
+                {searchColumns.length === 0
+                  ? 'No columns selected — search runs across the default columns.'
+                  : `Search is limited to ${searchColumns.length} column(s) (max ${metadata.limits.maxSearchColumns}).`}
+              </p>
+            </div>
+          )}
+        </div>
 
         <div className="mode-toggle" role="group" aria-label="Pagination mode">
           <button

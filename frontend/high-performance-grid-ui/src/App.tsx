@@ -8,6 +8,7 @@ import QueryControls from './components/QueryControls';
 const INITIAL_QUERY: QueryState = {
   mode: 'keyset',
   search: '',
+  searchColumns: [],
   filters: [],
   sort: null,
   page: 1,
@@ -23,6 +24,9 @@ function buildParams(query: QueryState): GridQueryParams {
   };
 
   if (query.search.trim()) params.search = query.search.trim();
+
+  // Empty selection = global search (server defaults); never send an empty list.
+  if (query.searchColumns.length > 0) params.searchColumns = [...query.searchColumns];
 
   if (query.sort) {
     params.sort = [query.sort.direction === 'desc' ? `-${query.sort.column}` : query.sort.column];
@@ -153,6 +157,13 @@ export default function App() {
   const handleRemoveFilter = (index: number) =>
     setQuery((q) => ({ ...q, filters: q.filters.filter((_, i) => i !== index), page: 1, cursor: null }));
 
+  const handleSearchColumnsChange = (searchColumns: string[]) =>
+    setQuery((q) => {
+      const unchanged = q.searchColumns.length === searchColumns.length
+        && q.searchColumns.every((column, index) => column === searchColumns[index]);
+      return unchanged ? q : { ...q, searchColumns, page: 1, cursor: null };
+    });
+
   const statusText = loading
     ? 'Loading…'
     : `${rows.length} row${rows.length === 1 ? '' : 's'}` +
@@ -180,11 +191,13 @@ export default function App() {
         metadata={metadata}
         mode={query.mode}
         searchInput={searchInput}
+        searchColumns={query.searchColumns}
         filters={query.filters}
         pageSize={query.pageSize}
         includeTotal={query.includeTotal}
         loading={loading}
         onSearchInput={setSearchInput}
+        onSearchColumnsChange={handleSearchColumnsChange}
         onModeChange={handleModeChange}
         onPageSizeChange={(pageSize) => setQuery((q) => ({ ...q, pageSize, page: 1, cursor: null }))}
         onIncludeTotalChange={(includeTotal) => setQuery((q) => ({ ...q, includeTotal }))}
