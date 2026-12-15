@@ -11,7 +11,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 2 | Database schema and indexes | ✅ Complete (see below) |
 | 3 | Core domain and Infrastructure | ✅ Complete (see below) |
 | 4 | Transactional read-model maintenance | ✅ Complete (see below) |
-| 5 | API and query engine | ⬜ Not started |
+| 5 | API and query engine | ✅ Complete (see below) |
 | 6 | Frontend | ⬜ Not started |
 | 7 | Data generator | ⬜ Not started |
 | 8 | Tests | ⬜ Not started |
@@ -177,3 +177,40 @@ DataGenerator: standalone executable (no project references)
 ### What remains
 - **Phase 5** — API and query engine: read endpoints (`GET /api/registrations`, `GET /api/registrations/{id}`, `GET /api/metadata/filters`), write endpoints calling these procedures via Dapper (`POST/PUT`), `GridQueryValidationException` → HTTP 400 mapping, max page size 50.
 - Phases 6–10 per the status table.
+
+---
+
+## Phase 5 — API and query engine (complete)
+
+### Created — Core
+- `Commands/RegistrationCommands.cs` — `RegistrationCreateCommand`, `RegistrationUpdateCommand` (field validation stays owned by the stored procedures).
+- `Abstractions/IRegistrationWriteService.cs` — Create (returns the new id) / Update / ReassignOrganization / AssignProvider / UnassignProvider.
+- `Queries/GridQueryRequestParser.cs` — query-string tokens → `GridQuerySpec`: `-column` descending sort tokens, `Column:Operator[:Value]` filters (operator case-insensitive, value may itself contain colons), comma-separated or repeated `searchColumns`/`sort` values, keyset cursor requires BOTH `afterDate` + `afterId`. Syntax errors are collected into `GridQueryValidationException`; semantic rules remain the validator's job (same 400 mapping).
+
+### Created — Infrastructure
+- `Writes/RegistrationWriteRepository.cs` — Dapper `CommandType.StoredProcedure` for all five registration procedures; `DynamicParameters` with OUTPUT `@RegistrationId` for the insert; input-only procedures use anonymous parameters. Registered (scoped) in `DependencyInjection.cs`.
+
+### Created — API
+- `Controllers/RegistrationsController.cs` — `GET /api/registrations` (parse → validate → query; `GridQueryValidationException` → 400 `{ errors: [...] }`), `GET /api/registrations/{id}` (404 when missing), `POST` (201 + `{ registrationId }`), `PUT /{id}`, `PUT /{id}/organization`, `PUT /{id}/provider`, `DELETE /{id}/provider` (204). Procedure THROW numbers 50001–50272 → 400 `{ error }` via `Controllers/ProcedureErrorMapping.cs`; anything outside that range stays a 500.
+- `Controllers/MetadataController.cs` — `GET /api/metadata/filters`: 13 catalog columns (key/type/flags — `SqlExpression` deliberately never exposed), default search columns, filter operators, sort directions, default sort, hard limits (maxPageSize 50 etc.).
+- `Requests/GridQueryRequest.cs`, `Requests/RegistrationRequests.cs` — `[FromQuery]`/`[FromBody]` DTOs; `RegistrationDate == default` rejected with 400 at the controller.
+- `Program.cs` — `AddControllers` + `MapControllers`; `public partial class Program` for `WebApplicationFactory<Program>`.
+
+### Tests (92 total: 75 unit + 17 integration)
+- **UnitTests +17** (`GridQueryRequestParserTests`): default spec, search trimming, CSV splitting, descending sort tokens, malformed/unknown-operator filter collection, empty value → null, value-with-colons, keyset cursor pair enforcement, paging passthrough.
+- **IntegrationTests +15** via `WebApplicationFactory<Program>` against the live container (`GridApiFixture` resolves the connection from env vars or a `.env` walk-up — tolerating `KEY = value` spacing — and strictly validates every candidate with `SqlConnectionStringBuilder`, falling back past malformed values):
+  - **Query (11)**: default page envelope; pageSize 51 → structured 400; prefix search across searchable columns; status filter; unknown filter column → 400; injection-style filter value is parameterized (0 matches, table intact); descending sort + optional total; malformed/unknown sort → 400; GET by id + 404; **keyset cursor returns rows strictly after the cursor**; metadata endpoint describes the catalog (13 columns, no sqlExpression leak).
+  - **Write (4)**: full create → read-back → update → org reassign → provider assign/unassign round-trip (self-cleaning in `finally`); missing organization → 400 `Organization not found.`; missing registration → 400; missing status → 400 `Status is required.`
+
+### Bugs found and fixed during verification
+- **Keyset cursor precision (real bug on the production path)**: Dapper binds `DateTime` as the legacy `DbType.DateTime` (1/300-second rounding) — against `DATETIME2(3)` columns the rounded-up cursor re-included the cursor row on the next page (caught by the keyset integration test: "row 5 is not after the cursor"). Fixed by binding `keysetDate` — and every `DateTime` filter value — explicitly as `DbType.DateTime2` in `GridSqlBuilder`.
+- **Fixture hardening**: a malformed `HPG_SQL_CONNECTION` inherited from the parent process (stray leading `=`) poisoned every query with a 500 — the fixture now strictly validates each candidate and falls back to `.env`; `.env` parsing is key-based (tolerates spaces around `=`).
+- Parser compile fixes: `var result = [];` (no target type) and `StartsWith(char, StringComparison)` (no such overload).
+
+### Verification
+- `dotnet build` — 0 warnings / 0 errors. `dotnet test` — **92/92 passed** (75 unit + 17 integration) against the live container.
+- Post-test DB sanity: `GridRows = RegRows = 1000`, `ZZ-%` leftovers 0 — write tests cleaned up after themselves.
+- Package audit: Microsoft.AspNetCore.Mvc.Testing pinned to 10.0.12 (same band as the API's OpenAPI package); no NU1903 warnings.
+
+### What remains
+- **Phase 6** — frontend (Vite React + TS at `frontend/high-performance-grid-ui`), then Phases 7–10 per the status table.

@@ -15,6 +15,7 @@ if (!string.IsNullOrEmpty(sqlConnection))
 }
 
 // Built-in DI, configuration and logging + OpenAPI (no Swashbuckle).
+builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
 // Infrastructure: ISqlConnectionFactory + IRegistrationGridQueryService.
@@ -30,5 +31,9 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-// Controllers land in Phase 5 (API & query-engine endpoints).
+app.MapControllers();
+
 app.Run();
+
+// Exposed for WebApplicationFactory<Program> in IntegrationTests.
+public partial class Program { }

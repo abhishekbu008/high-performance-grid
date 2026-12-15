@@ -1,6 +1,7 @@
 using HighPerformanceGrid.Core.Abstractions;
 using HighPerformanceGrid.Infrastructure.Data;
 using HighPerformanceGrid.Infrastructure.Queries;
+using HighPerformanceGrid.Infrastructure.Writes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -26,6 +27,7 @@ public static class DependencyInjection
 
         services.AddSingleton<ISqlConnectionFactory>(_ => new SqlConnectionFactory(connectionString));
         services.AddScoped<IRegistrationGridQueryService, RegistrationGridRepository>();
+        services.AddScoped<IRegistrationWriteService, RegistrationWriteRepository>();
 
         return services;
     }

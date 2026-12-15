@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text;
 using Dapper;
 using HighPerformanceGrid.Core.Catalog;
@@ -102,7 +103,10 @@ internal static class GridSqlBuilder
         if (includeKeyset && spec.After is { } cursor)
         {
             predicates.Add("(g.RegistrationDate < @keysetDate OR (g.RegistrationDate = @keysetDate AND g.RegistrationId < @keysetId))");
-            parameters.Add("keysetDate", cursor.RegistrationDateUtc);
+            // DateTime2 explicitly: Dapper's default DateTime binding is the legacy
+            // DATETIME type (1/300s rounding), which would corrupt the cursor against
+            // DATETIME2(3) columns and re-include the cursor row on the next page.
+            parameters.Add("keysetDate", cursor.RegistrationDateUtc, DbType.DateTime2);
             parameters.Add("keysetId", cursor.RegistrationId);
         }
 
@@ -136,7 +140,8 @@ internal static class GridSqlBuilder
             throw new InvalidOperationException($"Unparseable filter value for '{filter.ColumnKey}'. Validation must run first.");
 
         var name = $"filter{index}";
-        parameters.Add(name, value);
+        // DateTime columns bind as DateTime2 for the same precision reason as the keyset cursor.
+        parameters.Add(name, value, column.Type == GridColumnType.DateTime ? DbType.DateTime2 : null);
 
         var sqlOperator = filter.Operator switch
         {
