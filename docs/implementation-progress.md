@@ -53,8 +53,11 @@ DataGenerator: standalone executable (no project references)
 ```
 
 ### Verification
-- `dotnet build HighPerformanceGrid.sln` — succeeded (all 6 projects).
-- Template test projects build and pass (real test content starts in Phase 8).
+- `dotnet build HighPerformanceGrid.sln` — succeeded, **0 warnings, 0 errors** (all 6 projects).
+- `dotnet test` — both template test projects pass (real test content starts in Phase 8).
+- NuGet audit clean: no NU1903 warnings after pinning Microsoft.Bcl.Cryptography 10.0.16.
+- Docker: SQL Server 2022 container `hpg-sqlserver` started via `docker compose up -d`, health status **healthy**; `sqlcmd` connectivity to `localhost,1433` verified with the SA credentials from `.env`.
+- Git: repository initialized; initial Phase 1 commit created; `.env` confirmed git-ignored (`git check-ignore` passes) — no credentials committed.
 
 ### What remains
 - Phases 2–10 per the table above. Next: **Phase 2 — database schema, indexes, procedures, seed data** under `database/`.
