@@ -7,9 +7,13 @@
       1. schema/01_create_database.sql          (creates DB + enables RCSI, runs on master)
       2. schema/02_create_tables.sql            (source tables + RegistrationGrid)
       3. indexes/01_create_indexes.sql          (all indexes, purpose-commented)
-      4. seed/01_seed_reference_and_demo_data.sql
-      5. seed/02_rebuild_registration_grid.sql  (includes consistency assertions)
-      6. schema/03_join_explosion_demo.sql      (naive vs optimized demonstration)
+      4. procedures/01_registration_procedures.sql      (registration write path)
+      5. procedures/02_main_entity_procedures.sql       (MainEntity fan-out update)
+      6. procedures/03_child_transaction_procedures.sql (aggregate delta maintenance)
+      7. seed/01_seed_reference_and_demo_data.sql
+      8. seed/02_rebuild_registration_grid.sql  (includes consistency assertions)
+      9. schema/03_join_explosion_demo.sql      (naive vs optimized demonstration)
+     10. verification/01_verify_read_model_maintenance.sql (procedure invariants; -SkipVerification to omit)
 
     Credentials are NEVER hardcoded: pass -Password or set the
     HPG_SQL_PASSWORD environment variable (see .env.example).
@@ -22,7 +26,8 @@ param(
     [string]$User     = 'sa',
     [string]$Password = $env:HPG_SQL_PASSWORD,
     [switch]$SkipSeed,
-    [switch]$SkipDemo
+    [switch]$SkipDemo,
+    [switch]$SkipVerification
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +54,9 @@ function Invoke-SqlScript {
 Invoke-SqlScript -Path (Join-Path $root 'schema\01_create_database.sql')   -Database 'master'
 Invoke-SqlScript -Path (Join-Path $root 'schema\02_create_tables.sql')     -Database $dbName
 Invoke-SqlScript -Path (Join-Path $root 'indexes\01_create_indexes.sql')   -Database $dbName
+Invoke-SqlScript -Path (Join-Path $root 'procedures\01_registration_procedures.sql')      -Database $dbName
+Invoke-SqlScript -Path (Join-Path $root 'procedures\02_main_entity_procedures.sql')       -Database $dbName
+Invoke-SqlScript -Path (Join-Path $root 'procedures\03_child_transaction_procedures.sql') -Database $dbName
 
 if (-not $SkipSeed) {
     Invoke-SqlScript -Path (Join-Path $root 'seed\01_seed_reference_and_demo_data.sql') -Database $dbName
@@ -57,6 +65,10 @@ if (-not $SkipSeed) {
 
 if (-not $SkipDemo -and -not $SkipSeed) {
     Invoke-SqlScript -Path (Join-Path $root 'schema\03_join_explosion_demo.sql')        -Database $dbName
+}
+
+if (-not $SkipSeed -and -not $SkipVerification) {
+    Invoke-SqlScript -Path (Join-Path $root 'verification\01_verify_read_model_maintenance.sql') -Database $dbName
 }
 
 Write-Host 'Database setup complete.' -ForegroundColor Green

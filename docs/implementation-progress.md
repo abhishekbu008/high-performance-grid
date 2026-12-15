@@ -10,7 +10,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 1 | Solution creation and architecture | ✅ Complete (see below) |
 | 2 | Database schema and indexes | ✅ Complete (see below) |
 | 3 | Core domain and Infrastructure | ✅ Complete (see below) |
-| 4 | Transactional read-model maintenance | ⬜ Not started |
+| 4 | Transactional read-model maintenance | ✅ Complete (see below) |
 | 5 | API and query engine | ⬜ Not started |
 | 6 | Frontend | ⬜ Not started |
 | 7 | Data generator | ⬜ Not started |
@@ -146,3 +146,34 @@ DataGenerator: standalone executable (no project references)
 ### What remains
 - **Phase 4** — transactional read-model maintenance: stored procedures in `database/procedures/` (registration insert/update, org reassignment, provider assignment, MainEntity update, ChildRecord/TransactionRecord insert/update/delete updating the grid in the same transaction) + `apply-all.ps1` step.
 - Phases 5–10 per the status table.
+
+---
+
+## Phase 4 — Transactional read-model maintenance (complete)
+
+### Created — stored procedures (`database/procedures/`, 12 procedures, all `CREATE OR ALTER`)
+- **01_registration_procedures.sql** (5): `usp_MainEntityRegistration_Insert` (OUTPUT RegistrationId; grid row built from the referenced rows + independent scalar aggregate subqueries — never a fan-out join), `usp_MainEntityRegistration_Update` (status/date/notes), `usp_MainEntityRegistration_ReassignOrganization`, `usp_MainEntityRegistration_AssignProvider`, `usp_MainEntityRegistration_UnassignProvider`.
+- **02_main_entity_procedures.sql** (1): `usp_MainEntity_Update` — rename/re-category fans out to EVERY grid row of the entity in ONE set-based UPDATE (uses `IX_RegistrationGrid_MainEntityId`); zero affected grid rows is legitimate (entity may have no registrations).
+- **03_child_transaction_procedures.sql** (6): `usp_ChildRecord_Insert/Update/Delete` (ChildCount ±1 delta; Update intentionally does NOT touch the grid — ChildCount is a count of ROWS), `usp_TransactionRecord_Insert/Update/Delete` (TransactionTotal += amount / += (new − old) / −= old, all as atomic deltas).
+
+### Transactional contract (every procedure)
+- Validates input BEFORE any write (stable THROW error numbers 50001–50272); `SET XACT_ABORT ON`; **one explicit transaction per call**; writes source table AND `RegistrationGrid` together; asserts expected `@@ROWCOUNT` on grid maintenance — any mismatch rolls back the ENTIRE unit of work; CATCH rolls back + rethrows (`THROW` preserves error identity).
+- Aggregates maintained with **atomic delta updates** — never recomputed via fan-out joins. The rebuild script (`seed/02`) remains the recovery tool if drift is ever detected.
+- Documented limitations: (1) procedures must be called standalone — one transaction per call (nesting inside an outer transaction would make the CATCH rollback roll back the caller's transaction too); (2) the OrganizationProvider link is deliberately NOT enforced on provider assignment (seed data does not guarantee every org/provider pair is linked — documented extension point); (3) `usp_TransactionRecord_Update` reads the old value before updating — under heavy concurrent edits of the SAME entity the read can race (Phase 9 benchmarks this; rebuild script heals any drift).
+
+### Created — runner + verification
+- `database/apply-all.ps1`: procedures added as steps 4–6; new step 10 runs `verification/01_verify_read_model_maintenance.sql`; new `-SkipVerification` switch (verification runs after seeding).
+- `database/verification/01_verify_read_model_maintenance.sql`: 13-step invariant test using a DEDICATED test MainEntity (`ZZ-ProcedureVeri-` name prefix) with defensive pre-clean + FK-safe post-clean — safe to re-run, leaves no residue. Covers: grid row appears on insert (1:1, correct denormalized names, zero aggregates), status/date maintenance, org reassignment (id + name), provider assign/unassign (id + name + NULLs), MainEntity fan-out (name/category on ALL rows), ChildCount delta fan-out (insert ×2, update-invariant, delete), TransactionTotal deltas (insert sum 350.75, update delta → 400.25, delete → 300.00), **rollback behavior** (invalid organization → THROW `Organization not found.`, no source/grid row leak), final global 1:1 count + entity-scoped aggregate drift check. Any assertion failure THROWs (sqlcmd `-b` → exit 1).
+
+### Bugs found and fixed during verification
+- **Missing filter in `usp_MainEntityRegistration_Insert` grid INSERT**: the names/aggregates SELECT joined `MainEntity` WITHOUT `WHERE me.MainEntityId = @MainEntityId`, producing one row per entity (all sharing the new RegistrationId) → `PK_RegistrationGrid` violation on the first verification run. Fixed by adding the filter. Note the failed procedure's transaction rolled back correctly — no source row leaked (the transactional contract worked as designed even while buggy).
+- **Rollback test initially passed for the wrong reason**: the step-12 EXEC omitted the required `@RegistrationId ... OUTPUT` parameter, so SQL Server's parameter-binding error fired before the procedure body ran. Fixed to pass OUTPUT — the test now exercises the real validation/rollback path (`Organization not found.`).
+
+### Verification (live container `localhost,1433`, credentials only via env)
+- All 3 procedure files applied via sqlcmd (exit 0); full `apply-all.ps1` run completed end-to-end with **exit 0**: schema → indexes → procedures → seed (idempotency guards held: 1000 registrations) → rebuild (**4/4 consistency assertions passed**) → join-explosion demo → verification (**ALL READ-MODEL MAINTENANCE VERIFICATIONS PASSED**, step 12 threw `Organization not found.` as designed).
+- Post-run DB sanity: `LeftoverEntities = 0`, `GridRows = 1000 = RegRows` (1:1 intact), `ProcedureCount = 12`.
+- `dotnet build HighPerformanceGrid.sln` — 0 warnings / 0 errors; `dotnet test` — 60/60 passed (exit 0). No C# changes this phase — procedures are pure T-SQL; the write path that calls them via Dapper lands in Phase 5.
+
+### What remains
+- **Phase 5** — API and query engine: read endpoints (`GET /api/registrations`, `GET /api/registrations/{id}`, `GET /api/metadata/filters`), write endpoints calling these procedures via Dapper (`POST/PUT`), `GridQueryValidationException` → HTTP 400 mapping, max page size 50.
+- Phases 6–10 per the status table.
