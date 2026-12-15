@@ -6,7 +6,8 @@ namespace HighPerformanceGrid.DataGenerator;
 /// destination table columns 1:1 (via nameof on the row records), so
 /// SqlBulkCopy needs no explicit ColumnMappings. Nullable columns are
 /// typed non-nullable and receive DBNull.Value for null values.
-internal static class BulkTables
+/// Public so UnitTests can assert the schema/record mirroring.
+public static class BulkTables
 {
     public static DataTable CreateEntities()
     {

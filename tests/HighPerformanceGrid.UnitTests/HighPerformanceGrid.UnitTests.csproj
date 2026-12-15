@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\HighPerformanceGrid.Core\HighPerformanceGrid.Core.csproj" />
     <ProjectReference Include="..\..\src\HighPerformanceGrid.Infrastructure\HighPerformanceGrid.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\HighPerformanceGrid.DataGenerator\HighPerformanceGrid.DataGenerator.csproj" />
   </ItemGroup>
 
 </Project>

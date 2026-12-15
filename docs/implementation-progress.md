@@ -14,7 +14,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 5 | API and query engine | ✅ Complete (see below) |
 | 6 | Frontend | ✅ Complete (see below) |
 | 7 | Data generator | ✅ Complete (see below) |
-| 8 | Tests | ⬜ Not started |
+| 8 | Tests | ✅ Complete (see below) |
 | 9 | Performance benchmarking | ⬜ Not started |
 | 10 | Documentation and final verification | ⬜ Not started |
 
@@ -284,3 +284,31 @@ The first end-to-end smoke through the Vite proxy returned **986 rows for `pageS
 
 ### What remains
 - **Phase 8** — expanded xUnit suite (generator determinism tests are natural candidates), then Phases 9–10 per the status table.
+
+---
+
+## Phase 8 — Tests (complete)
+
+### Added — 28 tests (121 total: 101 unit + 20 integration)
+
+**UnitTests** (now references DataGenerator; 74 → 101):
+- `DataGenerator/GeneratorOptionsTests.cs` (14 cases) — default 100k profile, profile mapping incl. case-insensitivity, `--rows` override → `custom` label, full-option parse, and usage-error paths (unknown option, missing value, non-positive/invalid numbers, unknown profile) all throwing `GeneratorUsageException`.
+- `DataGenerator/RegistrationDataGeneratorTests.cs` (8 cases) — the reproducibility contract: same inputs → identical rows (full projection incl. children/transactions); batch shape (1000 rows @ batch 7 → 142 full + 1 partial of 6; sub-batch row count → single batch); closed-form `TotalChildren`/`TotalTransactions` equal actual row sums with spot values (2000/1500 for 1000 rows); identity ids contiguous and unique from the bases for all four tables; grid aggregates + denormalized names match generated rows and catalog; modular rules (provider null iff `n % 3 == 0`, status cycle, `GenEntity-`/`EXTG-`/notes labels); FK ids all exist in the catalog and `RegistrationDate` stays within the two-year window.
+- `DataGenerator/BulkTablesTests.cs` (5 cases) — every DataTable's column names/types mirror its row record's properties (guards the SqlBulkCopy name-based mapping against schema drift; `BulkTables` made public for this).
+
+**IntegrationTests** (19 → 20):
+- `DataGeneratorIntegrationTests.cs` — end-to-end through the public `GeneratorRunner`: `--rows 50 --batch-size 25 --reset` (exit 0), then DB spot checks (50 generated registrations, 50 generated grid rows, **0 aggregate mismatches** via the pre-grouped-aggregates CTE) and an API check (`search=GenEntity-` returns exactly 50 rows, all name-prefixed); `--clean` in `finally` + assertion that zero generated rows remain.
+- `AssemblyInfo.cs` — `[assembly: CollectionBehavior(DisableTestParallelization = true)]`. The generator uses **explicit identity values + `DBCC CHECKIDENT` reseeds**; parallel execution could race identity allocation (PK violations) or let `KeysetWalk` observe mid-generation state. The suite is small, so serialization costs ~2 s (integration duration 1 s → 3 s).
+
+### Compile fixes during the run
+- xUnit has no `Assert.SequenceEqual` → `Assert.Equal` (sequence comparison on `IEnumerable`).
+- `n % 4 switch { … }` parses as `n % (4 switch { … })` → parenthesized `(n % 4) switch`.
+- `const string` cannot hold a static property → `var`.
+
+### Verification
+- `dotnet build` — 0 warnings / 0 errors (all 6 projects).
+- `dotnet test` — **121/121 passed** (101 unit + 20 integration) against the live container.
+- Post-run DB baseline intact: grid = registrations = 1,000, **0** leftover `GenEntity-` rows (the integration test's `finally` cleanup works).
+
+### What remains
+- **Phase 9** — performance benchmarking (the generator now supplies 100K–10M datasets), then **Phase 10** — documentation and final verification.
