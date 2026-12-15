@@ -76,18 +76,23 @@ public class GridSqlBuilderTests
     {
         var (sql, parameters) = GridSqlBuilder.BuildPageQuery(new GridQuerySpec { Page = 3, PageSize = 50 });
 
-        Assert.Contains("OFFSET @pageSkip ROWS FETCH NEXT @pageSize ROWS ONLY", sql);
+        Assert.Contains("OFFSET @pageSkip ROWS FETCH NEXT @pageSizeFetch ROWS ONLY", sql);
         Assert.Equal(100, parameters.Get<int>("pageSkip"));
-        Assert.Equal(50, parameters.Get<int>("pageSize"));
+        Assert.Equal(51, parameters.Get<int>("pageSizeFetch")); // fetch-limit probe: page size + 1
     }
 
     [Fact]
-    public void Keyset_query_uses_seek_predicate_and_no_offset()
+    public void Keyset_query_uses_seek_predicate_and_probe_fetch_cap()
     {
         var cursor = new GridKeysetCursor(new DateTime(2026, 1, 15, 10, 30, 0), 12345);
-        var (sql, parameters) = GridSqlBuilder.BuildPageQuery(new GridQuerySpec { After = cursor });
+        var (sql, parameters) = GridSqlBuilder.BuildPageQuery(new GridQuerySpec { After = cursor, PageSize = 20 });
 
-        Assert.DoesNotContain("OFFSET", sql);
+        // T-SQL requires OFFSET before FETCH; the keyset positions via the
+        // cursor predicate, so the offset is a constant 0 and @pageSkip is
+        // never bound. The FETCH cap (page size + 1 probe) keeps the page bounded.
+        Assert.Contains("OFFSET 0 ROWS FETCH NEXT @pageSizeFetch ROWS ONLY", sql);
+        Assert.DoesNotContain("@pageSkip", sql);
+        Assert.Equal(21, parameters.Get<int>("pageSizeFetch"));
         Assert.Contains("g.RegistrationDate < @keysetDate", sql);
         Assert.Contains("g.RegistrationId < @keysetId", sql);
         Assert.Equal(cursor.RegistrationId, parameters.Get<long>("keysetId"));

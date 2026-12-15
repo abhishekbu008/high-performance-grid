@@ -2,6 +2,11 @@ using HighPerformanceGrid.Core.Results;
 
 namespace HighPerformanceGrid.UnitTests.Results;
 
+/// <summary>
+/// HasNextPage is producer-set (fetch-limit probe in the repository), so these
+/// tests cover envelope passthrough; exactness of the probe is verified by the
+/// live integration tests (GridApiQueryTests).
+/// </summary>
 public class PagedResultTests
 {
     private static GridRowDto Row(long id) =>
@@ -9,35 +14,41 @@ public class PagedResultTests
             "Active", new DateTime(2026, 1, 1), 0, 0m);
 
     [Fact]
-    public void HasNextPage_true_when_more_rows_exist_beyond_current_page()
+    public void HasNextPage_is_carried_from_the_producer()
     {
-        var result = new PagedResult<GridRowDto>
+        var withMore = new PagedResult<GridRowDto>
         {
             Items = [Row(1)],
             Page = 1,
             PageSize = 1,
-            TotalCount = 2
+            TotalCount = 2,
+            HasNextPage = true
         };
-        Assert.True(result.HasNextPage);
-    }
+        Assert.True(withMore.HasNextPage);
 
-    [Fact]
-    public void HasNextPage_false_on_last_page_with_known_total()
-    {
-        var result = new PagedResult<GridRowDto>
+        var lastPage = new PagedResult<GridRowDto>
         {
             Items = [Row(2)],
             Page = 2,
             PageSize = 1,
-            TotalCount = 2
+            TotalCount = 2,
+            HasNextPage = false
         };
-        Assert.False(result.HasNextPage);
+        Assert.False(lastPage.HasNextPage);
     }
 
     [Fact]
-    public void HasNextPage_infers_from_full_page_when_total_unknown()
+    public void TotalCount_is_optional_and_items_pass_through()
     {
-        Assert.True(new PagedResult<GridRowDto> { Items = [Row(1)], Page = 1, PageSize = 1 }.HasNextPage);
-        Assert.False(new PagedResult<GridRowDto> { Items = [], Page = 1, PageSize = 1 }.HasNextPage);
+        var result = new PagedResult<GridRowDto>
+        {
+            Items = [Row(1), Row(2)],
+            Page = 1,
+            PageSize = 10,
+            HasNextPage = false
+        };
+        Assert.Null(result.TotalCount);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal(10, result.PageSize);
     }
 }

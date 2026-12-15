@@ -25,8 +25,15 @@ public sealed class RegistrationGridRepository(ISqlConnectionFactory connectionF
 
         await using var connection = connectionFactory.CreateConnection();
 
-        var items = (await connection.QueryAsync<GridRowDto>(
+        // The page SQL fetches PageSize + 1 rows: the extra row is a probe
+        // that tells us whether more rows exist beyond this page, for both
+        // OFFSET/FETCH and keyset seeks. Trim it before returning.
+        var fetched = (await connection.QueryAsync<GridRowDto>(
             new CommandDefinition(pageSql, pageParameters, cancellationToken: cancellationToken)).ConfigureAwait(false)).AsList();
+
+        var hasNextPage = fetched.Count > spec.PageSize;
+        if (hasNextPage)
+            fetched = fetched.Take(spec.PageSize).ToList();
 
         long? totalCount = countSql is null
             ? null
@@ -35,11 +42,12 @@ public sealed class RegistrationGridRepository(ISqlConnectionFactory connectionF
 
         return new PagedResult<GridRowDto>
         {
-            Items = items,
+            Items = fetched,
             // Keyset pages have no meaningful page number; report 1.
             Page = spec.After is null ? spec.Page : 1,
             PageSize = spec.PageSize,
-            TotalCount = totalCount
+            TotalCount = totalCount,
+            HasNextPage = hasNextPage
         };
     }
 

@@ -198,11 +198,72 @@ public sealed class GridApiQueryTests : IClassFixture<GridApiFixture>
 
         Assert.NotNull(page2);
         Assert.NotEmpty(page2!.Items); // 1000 seeded rows: a second page exists
+        // Regression: a keyset query must respect the page-size cap (the SQL
+        // probe fetches pageSize + 1 and trims) - not every row after the cursor.
+        Assert.Equal(5, page2.Items.Count);
         Assert.All(page2.Items, row => Assert.True(
             row.RegistrationDate < last.RegistrationDate ||
             (row.RegistrationDate == last.RegistrationDate && row.RegistrationId < last.RegistrationId),
             $"row {row.RegistrationId} is not after the cursor"));
         Assert.DoesNotContain(page2.Items, row => row.RegistrationId == last.RegistrationId);
+    }
+
+    [Fact]
+    public async Task KeysetWalk_CollectsEveryRowExactlyOnce_AndStopsAtEnd()
+    {
+        // Walks the full grid via keyset cursors (default ordering). Guards the
+        // page-size cap, cursor tie-breaking (the seed contains same-date rows),
+        // duplicate/skip freedom and termination. Counts are range-based so
+        // write tests running in parallel cannot flake the walk.
+        const int pageSize = 50;
+        var seen = new HashSet<long>();
+        string? afterDate = null;
+        long? afterId = null;
+        var pages = 0;
+
+        while (true)
+        {
+            var url = $"/api/registrations?pageSize={pageSize}";
+            if (afterDate is not null && afterId is not null)
+                url += $"&afterDate={Uri.EscapeDataString(afterDate)}&afterId={afterId}";
+
+            var response = await _client.GetAsync(url);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, body);
+
+            var page = JsonSerializer.Deserialize<PagedResult<GridRowDto>>(body, WebJson);
+            Assert.NotNull(page);
+            Assert.True(page!.Items.Count <= pageSize,
+                $"keyset page returned {page.Items.Count} rows (cap is {pageSize})");
+
+            foreach (var row in page.Items)
+                Assert.True(seen.Add(row.RegistrationId), $"row {row.RegistrationId} appeared twice");
+
+            pages++;
+            Assert.True(pages <= 30, "keyset walk did not terminate");
+            if (!page.HasNextPage) break;
+
+            var last = page.Items[^1];
+            afterDate = last.RegistrationDate.ToString("O");
+            afterId = last.RegistrationId;
+        }
+
+        Assert.InRange(seen.Count, 1000, 1100); // seeded baseline; parallel writes may add rows
+        Assert.True(pages >= 2, "expected multiple keyset pages");
+    }
+
+    [Fact]
+    public async Task OffsetPageBeyondEnd_ReturnsEmptyPageWithoutHasNext()
+    {
+        var response = await _client.GetAsync("/api/registrations?page=100000&pageSize=10");
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+
+        var page = JsonSerializer.Deserialize<PagedResult<GridRowDto>>(body, WebJson);
+        Assert.NotNull(page);
+        Assert.Empty(page!.Items);
+        Assert.False(page.HasNextPage);
+        Assert.Equal(100000, page.Page);
     }
 
     [Fact]

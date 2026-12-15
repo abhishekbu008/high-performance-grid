@@ -40,14 +40,22 @@ internal static class GridSqlBuilder
 
         sql.Append(" ORDER BY ").Append(BuildOrderBy(spec));
 
+        // Fetch one row beyond the page so the repository can report
+        // HasNextPage exactly (fetch-limit probe) - for BOTH pagination modes.
+        // T-SQL requires OFFSET before FETCH, so keyset seeks use OFFSET 0;
+        // the cursor predicate in WHERE does the actual positioning. Without
+        // the FETCH cap, a keyset query returns every row after the cursor.
         if (spec.After is null)
         {
-            // Offset pagination. Keyset (spec.After set) needs no OFFSET -
-            // the cursor predicate in WHERE makes it a seek-based query.
-            sql.Append(" OFFSET @pageSkip ROWS FETCH NEXT @pageSize ROWS ONLY");
+            sql.Append(" OFFSET @pageSkip ROWS FETCH NEXT @pageSizeFetch ROWS ONLY");
             parameters.Add("pageSkip", (spec.Page - 1) * spec.PageSize);
-            parameters.Add("pageSize", spec.PageSize);
         }
+        else
+        {
+            sql.Append(" OFFSET 0 ROWS FETCH NEXT @pageSizeFetch ROWS ONLY");
+        }
+
+        parameters.Add("pageSizeFetch", spec.PageSize + 1);
 
         return (sql.ToString(), parameters);
     }

@@ -12,7 +12,7 @@ Each phase ends with: solution build, relevant tests, error fixes, and this file
 | 3 | Core domain and Infrastructure | ✅ Complete (see below) |
 | 4 | Transactional read-model maintenance | ✅ Complete (see below) |
 | 5 | API and query engine | ✅ Complete (see below) |
-| 6 | Frontend | ⬜ Not started |
+| 6 | Frontend | ✅ Complete (see below) |
 | 7 | Data generator | ⬜ Not started |
 | 8 | Tests | ⬜ Not started |
 | 9 | Performance benchmarking | ⬜ Not started |
@@ -214,3 +214,38 @@ DataGenerator: standalone executable (no project references)
 
 ### What remains
 - **Phase 6** — frontend (Vite React + TS at `frontend/high-performance-grid-ui`), then Phases 7–10 per the status table.
+
+---
+
+## Phase 6 — Frontend (complete)
+
+### Created — `frontend/high-performance-grid-ui` (Vite + React 19 + TypeScript, no UI framework)
+- `package.json` / `tsconfig.json` / `vite.config.ts` — scripts `dev` / `build` (`tsc --noEmit && vite build`) / `preview`; strict TS (`noUnusedLocals`, `verbatimModuleSyntax`); Vite dev+preview proxy `/api` → `http://localhost:5188` (the API's `http` launch profile, overridable via `HPG_API_URL`).
+- `src/types.ts` — wire contracts mirroring Core: `GridRow` (13 fields), `PagedResult<T>`, `GridMetadata` (columns/operators/limits — `SqlExpression` is never in the payload), `QueryState`, `KeysetCursor`.
+- `src/api.ts` — typed `fetch` client: `GET /api/metadata/filters`, `GET /api/registrations`; maps 400 `{ errors }` / `{ error }` bodies to `ApiError`; **keyset dates are passed through verbatim as the raw JSON strings** (never re-parsed through `Date`) so cursor precision round-trips exactly.
+- `src/App.tsx` — single query-state machine (mode/search/filters/sort/page/pageSize/includeTotal/cursor) with one fetch effect + `AbortController` (late responses can never clobber newer queries); 350 ms debounced search; client-side timing (`performance.now`) in the status strip.
+- `src/components/QueryControls.tsx` — search box, Keyset/Page mode toggle, page size (capped by `limits.maxPageSize`), "Total count" (`COUNT(*)` opt-in), filter builder (column/operator/value; `IsNull`/`IsNotNull` suppress the value input) + removable chips rendered as `Column:Operator[:Value]`.
+- `src/components/GridTable.tsx` — metadata-driven table: all 13 columns, sortable headers (asc → desc → off), type-aware formatting (decimal fixed-2, locale date-time, `—` for null), right-aligned tabular numerics, sticky header.
+- `src/styles.css` — plain CSS (no framework): neutral light theme, zebra rows, mode badges, error/notice banners.
+
+### Pagination UX (both strategies demonstrated)
+- **Keyset (default)** — "Load more" appends the next page using the last loaded row's `registrationDate`/`registrationId` as cursor; disabled when `hasNextPage` is false.
+- **Page (offset)** — Previous/Next with page indicator.
+- Keyset is only defined for the default ordering: clicking a sort header in keyset mode auto-switches to page mode (dismissible notice); switching back to keyset clears the sort (with a notice).
+
+### Bug found and fixed during the live smoke test — unbounded keyset queries (Phase 5 regression)
+The first end-to-end smoke through the Vite proxy returned **986 rows for `pageSize=2`**: `GridSqlBuilder.BuildPageQuery` appended **no FETCH cap at all** for keyset queries (the cursor predicate excludes rows *before* the cursor but does not bound the page). Fixed with the canonical **fetch-limit probe**:
+- SQL now binds `pageSizeFetch = PageSize + 1` in both modes — `OFFSET @pageSkip ROWS FETCH NEXT @pageSizeFetch ROWS ONLY` (offset) and `OFFSET 0 ROWS FETCH NEXT @pageSizeFetch ROWS ONLY` (keyset; T-SQL requires OFFSET before FETCH — the first attempt without it threw SQL error 153, caught immediately by the new tests).
+- `RegistrationGridRepository` trims the probe row and sets `HasNextPage` exactly; `PagedResult.HasNextPage` became a producer-set `required init` property (the old computed `Page * PageSize < TotalCount` can never be right for keyset pages, which report `Page = 1`).
+
+### Tests (93 total: 74 unit + 19 integration)
+- **UnitTests**: `PagedResultTests` rewritten for the producer-set contract (3 → 2 tests); `GridSqlBuilderTests` updated for the probe (`@pageSizeFetch`, `OFFSET 0` keyset form, no `@pageSkip` bound for keyset).
+- **IntegrationTests +2**: `KeysetCursor_ReturnsRowsStrictlyAfterCursor` strengthened with `Assert.Equal(5, page2.Items.Count)` — the exact assertion whose absence let the unbounded bug through; **`KeysetWalk_CollectsEveryRowExactlyOnce_AndStopsAtEnd`** walks the entire grid in 20 keyset pages (pageSize 50), asserting the page cap, no duplicates (including the seed's same-date tie-break rows), 1000–1100 unique rows, and termination with `hasNextPage=false`; plus `OffsetPageBeyondEnd_ReturnsEmptyPageWithoutHasNext`.
+
+### Verification
+- `dotnet build` — 0 warnings / 0 errors. `dotnet test` — **93/93 passed** (74 unit + 19 integration) against the live container.
+- `npm install` + `npm run build` — clean type-check; bundle 228 kB JS (71.5 kB gzip) + 4.1 kB CSS, 19 modules (Vite 8.4.4).
+- Live end-to-end smoke (API exe on :5188 + `vite dev` on :5173, requests **through the proxy**): metadata 13 columns; page 1 = 2 items / total 1000 / hasNext true; keyset page 2 = exactly 2 items with the cursor row not leaked; root HTML served; DB baseline intact (1000 grid rows).
+
+### What remains
+- **Phase 7** — DataGenerator (100K/1M/5M/10M via SqlBulkCopy), then Phases 8–10 per the status table.
